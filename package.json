@@ -1,0 +1,39 @@
+{
+  "name": "socraticmap",
+  "version": "0.6.3",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "typecheck": "tsc --noEmit",
+    "eval:live": "node scripts/live-eval.mjs",
+    "bench:latency": "node scripts/latency-benchmark.mjs",
+    "eval:providers": "node scripts/provider-compare.mjs"
+  },
+  "dependencies": {
+    "@google/genai": "^2.18.0",
+    "@napi-rs/canvas": "0.1.80",
+    "@xyflow/react": "^12.11.3",
+    "jszip": "^3.10.1",
+    "next": "^16.3.0",
+    "openai": "^7.5.0",
+    "pdf-parse": "^2.4.5",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.62.1",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
