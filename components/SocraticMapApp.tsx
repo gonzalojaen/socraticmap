@@ -1171,7 +1171,7 @@ export default function SocraticMapApp() {
         ) : workspaceSection !== "chat" ? (
           <div className="feature-placeholder">
             <div className="feature-placeholder-inner">
-              <span className={`feature-placeholder-icon ${workspaceSection === "study-plan" ? "feature-placeholder-icon--calendar" : ""}`}>{workspaceSection === "study-plan" ? <StudyPlanCalendarIcon /> : featureCopy[workspaceSection].icon}</span>
+              <span className="feature-placeholder-icon">{featureCopy[workspaceSection].icon}</span>
               <span className="eyebrow">Learning area</span>
               <h1>{featureCopy[workspaceSection].title}</h1>
               <p>{featureCopy[workspaceSection].detail}</p>
