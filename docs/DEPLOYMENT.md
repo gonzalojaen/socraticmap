@@ -1,82 +1,26 @@
 # Deployment
 
-SocraticMap is prepared for a public-but-unlisted Vercel deployment.
-
-## Required Environment Variables
-
-Set these in Vercel Project Settings -> Environment Variables:
+## Environment variables
 
 ```env
-AI_PROVIDER=gemini
-GEMINI_API_KEY=...
-GEMINI_MODEL=gemini-3.7-flash
-SOCRATICMAP_SESSION_SECRET=...
+GEMINI_API_KEY=your_server_side_key
+GEMINI_MODEL=gemini-3.1-flash-lite
+SOCRATICMAP_SESSION_SECRET=a-long-random-secret
 ```
 
-Optional fallback / benchmark:
+Do not prefix the Gemini key with `NEXT_PUBLIC_`.
 
-```env
-GROQ_API_KEY=...
-GROQ_MODEL=openai/gpt-oss-120b
-GROQ_TUTOR_MODEL=openai/gpt-oss-20b
-GROQ_GUARD_MODEL=openai/gpt-oss-20b
-GROQ_VISION_MODEL=qwen/qwen3.6-27b
-```
+## Local
 
-Do not prefix secrets with `NEXT_PUBLIC_`.
-
-## Unlisted Sharing
-
-The app intentionally does not require judge login or a judge code. Anyone with the URL can use it.
-
-Discovery reduction is included:
-
-- metadata robots: `noindex`, `nofollow`;
-- `/robots.txt` disallows all crawlers;
-- `X-Robots-Tag: noindex, nofollow` header.
-
-This is not cryptographic privacy.
-
-## Deploy
-
-If Vercel CLI is authenticated:
-
-```bat
-vercel --prod
-```
-
-Redeploy after a change:
-
-```bat
-vercel --prod
-```
-
-Inspect logs:
-
-```bat
-vercel logs
-```
-
-Inspect a specific deployment:
-
-```bat
-vercel inspect <deployment-url>
-```
-
-## Pre-Deploy Checks
-
-```bat
+```bash
+cp .env.example .env.local
 npm install
 npm run typecheck
-npm test
-npm run build
-npm run test:e2e
+npm run dev
 ```
 
-Then run live checks against the deployed URL:
+Open `http://localhost:3000`.
 
-```bat
-set SOCRATICMAP_BASE_URL=https://your-vercel-url
-npm run bench:latency
-npm run eval:live
-```
+## Vercel
+
+Import the repository, configure the three environment variables above, and deploy as a standard Next.js app.

@@ -7,7 +7,7 @@ const MAX_MESSAGE_CHARS = 5000;
 const MAX_PROBLEM_CHARS = 9000;
 
 function signingSecret() {
-  return process.env.SOCRATICMAP_SESSION_SECRET || process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY || "socraticmap-local-development-secret";
+  return process.env.SOCRATICMAP_SESSION_SECRET || process.env.GEMINI_API_KEY || "socraticmap-local-development-secret";
 }
 
 export function signSession(session: SessionState) {
@@ -44,6 +44,7 @@ export function validateProfile(input: unknown): LearnerProfile | null {
     displayName: cleanText(p.displayName, 60),
     language,
     academicStage: cleanText(p.academicStage, 100),
+    courseProgramme: cleanText(p.courseProgramme, 140),
     curriculum: cleanText(p.curriculum, 120),
     goals: cleanText(p.goals, 700),
     detailPreference,

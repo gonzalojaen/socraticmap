@@ -49,8 +49,12 @@ export default function ProfileModal({
               <input value={draft.displayName} onChange={(e) => update("displayName", e.target.value)} placeholder="How should I address you?" />
             </label>
             <label>
-              <span>Academic stage</span>
-              <input value={draft.academicStage} onChange={(e) => update("academicStage", e.target.value)} placeholder="High school, university…" />
+              <span>Course / programme <em>optional</em></span>
+              <input value={draft.courseProgramme || ""} onChange={(e) => update("courseProgramme", e.target.value)} placeholder="Year 12 Science, Computer Science degree…" />
+            </label>
+            <label>
+              <span>Academic level <em>optional</em></span>
+              <input value={draft.academicStage} onChange={(e) => update("academicStage", e.target.value)} placeholder="High school, A-level, first-year university…" />
             </label>
             <label>
               <span>Country / curriculum</span>

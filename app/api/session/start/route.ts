@@ -1,35 +1,80 @@
 import { NextResponse } from "next/server";
-import { detectLearningContext } from "@/lib/ai-provider";
+import { startSocraticSession, type TutorChatImage } from "@/lib/gemini";
 import { createSession } from "@/lib/initial-state";
 import { rateLimit } from "@/lib/rate-limit";
-import { signSession, sanitizeUserText, validateProfile } from "@/lib/session-security";
-import type { AttachmentRef } from "@/lib/types";
+import { sanitizeUserText, signSession, validateProfile } from "@/lib/session-security";
+import { masteryStatus } from "@/lib/mastery-engine";
+import type { AttachmentRef, ConceptState, LearnerProfile } from "@/lib/types";
 
 export const runtime = "nodejs";
 
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp"]);
 
-function cleanAttachments(input: unknown): AttachmentRef[] {
-  return (Array.isArray(input) ? input : [])
-    .filter((a: any) => a && typeof a.id === "string" && typeof a.name === "string")
-    .slice(0, 8)
-    .map((a: any): AttachmentRef => ({
-      id: String(a.id).slice(0, 100),
-      name: String(a.name).slice(0, 160),
-      mimeType: String(a.mimeType || "application/octet-stream").slice(0, 120),
-      size: Math.max(0, Math.min(25_000_000, Number(a.size) || 0)),
-      kind: a.kind === "image" ? "image" : "document",
-      extractedText: typeof a.extractedText === "string" ? a.extractedText.slice(0, 24_000) : undefined,
-      extractionMethod: typeof a.extractionMethod === "string" ? a.extractionMethod.slice(0, 80) : undefined,
-    }))
-    .filter((a) => Boolean(a.extractedText));
+function normalizeImageMime(file: File) {
+  if (file.type === "image/jpg") return "image/jpeg";
+  if (IMAGE_TYPES.has(file.type)) return file.type;
+  if (/\.png$/i.test(file.name)) return "image/png";
+  if (/\.webp$/i.test(file.name)) return "image/webp";
+  if (/\.jpe?g$/i.test(file.name)) return "image/jpeg";
+  return "";
 }
 
-function displayOnlyAttachments(attachments: AttachmentRef[]): AttachmentRef[] {
-  return attachments.map(({ extractedText: _text, extractionMethod, ...rest }) => ({ ...rest, extractionMethod }));
+function displayOnlyAttachments(attachments: AttachmentRef[]) {
+  return attachments.map(({ extractedText: _text, ...rest }) => rest);
 }
 
-function publicError(error: string, detail: string, status = 500) {
-  const body: Record<string, string> = { error };
+async function parseRequest(request: Request) {
+  const contentType = request.headers.get("content-type") || "";
+  if (!contentType.toLowerCase().includes("multipart/form-data")) {
+    const body = await request.json();
+    return {
+      text: body.text,
+      profile: body.profile,
+      attachments: [] as AttachmentRef[],
+      images: [] as TutorChatImage[],
+    };
+  }
+
+  const form = await request.formData();
+  const text = form.get("text");
+  const rawProfile = form.get("profile");
+  const profile = typeof rawProfile === "string" && rawProfile ? JSON.parse(rawProfile) : {};
+  const rawAttachments = form.get("attachments");
+  const metadata = typeof rawAttachments === "string" && rawAttachments
+    ? (JSON.parse(rawAttachments) as AttachmentRef[]).slice(0, 8)
+    : [];
+  const files = form.getAll("images").filter((item): item is File => item instanceof File).slice(0, 8);
+  const attachments: AttachmentRef[] = [];
+  const images: TutorChatImage[] = [];
+
+  for (let index = 0; index < files.length; index += 1) {
+    const file = files[index];
+    const mimeType = normalizeImageMime(file);
+    if (!mimeType) throw Object.assign(new Error("Only JPG, PNG, or WebP images are supported right now."), { status: 415 });
+    if (file.size > MAX_IMAGE_BYTES) throw Object.assign(new Error("Images are limited to 10 MB."), { status: 413 });
+    const meta = metadata[index];
+    const id = typeof meta?.id === "string" ? meta.id.slice(0, 100) : crypto.randomUUID();
+    const name = (typeof meta?.name === "string" ? meta.name : file.name).slice(0, 160);
+    const previewUrl = typeof meta?.previewUrl === "string" ? meta.previewUrl.slice(0, 1200) : undefined;
+    const bytes = Buffer.from(await file.arrayBuffer());
+    attachments.push({
+      id,
+      name,
+      mimeType,
+      size: file.size,
+      kind: "image",
+      extractionMethod: "Gemini vision",
+      previewUrl,
+    });
+    images.push({ id, name, mimeType, data: bytes.toString("base64") });
+  }
+
+  return { text, profile, attachments, images };
+}
+
+function publicError(message: string, detail: string, status = 500) {
+  const body: Record<string, string> = { error: message };
   if (process.env.NODE_ENV !== "production") body.detail = detail;
   return NextResponse.json(body, { status });
 }
@@ -37,57 +82,40 @@ function publicError(error: string, detail: string, status = 500) {
 export async function POST(request: Request) {
   try {
     const allowed = rateLimit(request, "session-start", 30, 15 * 60 * 1000);
-    if (!allowed.ok) {
-      return NextResponse.json({ error: "Too many new sessions from this connection. Please wait a few minutes and try again." }, { status: 429 });
-    }
+    if (!allowed.ok) return NextResponse.json({ error: "Too many new sessions. Please wait a few minutes and try again." }, { status: 429 });
 
-    const body = await request.json();
+    const parsed = await parseRequest(request);
     const language = "en" as const;
-    const profile = validateProfile(body.profile) ?? {
+    const profile: LearnerProfile = validateProfile(parsed.profile) ?? {
       displayName: "",
       language,
       academicStage: "",
+      courseProgramme: "",
       curriculum: "",
       goals: "",
-      detailPreference: "balanced" as const,
-      pacePreference: "balanced" as const,
+      detailPreference: "balanced",
+      pacePreference: "balanced",
       accessibility: "",
       interests: "",
       ageRange: "",
     };
-
-    const text = sanitizeUserText(body.text, 9000);
-    const learningMode = "solve-with-me" as const;
-    const attachments = cleanAttachments(body.attachments);
-
-    if (!text && !attachments.length) {
-      return NextResponse.json({ error: "Write a learning request, paste text, or attach study material." }, { status: 400 });
+    const text = sanitizeUserText(parsed.text, 9000);
+    if (!text && !parsed.images.length) {
+      return NextResponse.json({ error: "Write a problem or attach an image." }, { status: 400 });
     }
 
-    let detected;
-    try {
-      detected = await detectLearningContext({ text, learningMode, profile, attachments });
-    } catch (error) {
-      console.error("Context detection failed", error);
-      return publicError(
-        "The AI provider is temporarily unavailable. Your prompt was not lost; please try again in a moment.",
-        error instanceof Error ? error.message : "Context detection failed",
-        503,
-      );
-    }
-
-    if (!detected.concepts?.length || !detected.plan || !detected.referenceModel) {
-      console.error("Context detection returned an incomplete learning map", {
-        concepts: detected.concepts?.length ?? 0,
-        hasPlan: Boolean(detected.plan),
-        hasReferenceModel: Boolean(detected.referenceModel),
-      });
-      return publicError(
-        "The AI provider could not build a reliable learning map for this task. Please try again in a moment.",
-        "Context detection returned an incomplete learning map.",
-        503,
-      );
-    }
+    const detected = await startSocraticSession({ text, profile, attachments: parsed.attachments, images: parsed.images });
+    const concepts: ConceptState[] = detected.concepts.map((concept) => ({
+      id: concept.id,
+      label: concept.label,
+      parentId: concept.parentId || undefined,
+      mastery: 0,
+      initialMastery: 0,
+      status: masteryStatus(0),
+      evidence: [],
+      confidence: 0.08,
+      evidenceCount: 0,
+    }));
 
     const session = createSession({
       subject: detected.subject,
@@ -96,47 +124,33 @@ export async function POST(request: Request) {
       objective: detected.objective,
       language,
       problem: detected.normalizedProblem,
-      learningMode,
-      mode: "live",
+      learningMode: "solve-with-me",
       profile: { ...profile, language },
-      attachments,
-      concepts: detected.concepts,
+      attachments: parsed.attachments,
+      concepts,
       opening: detected.openingQuestion,
-      pedagogicalSummary: "Session initialized from the learner request and attached material. No mastery evidence has been observed yet.",
-      plan: detected.plan,
-      referenceModel: detected.referenceModel,
+      pedagogicalSummary: "SocraticMap initialized the problem and concept map. The map will update from the learner's reasoning.",
     });
 
-    const learnerOpening = text || "I want to work through the attached material.";
     session.messages = [
       {
         id: crypto.randomUUID(),
         role: "student",
-        content: learnerOpening.slice(0, 5000),
+        content: (text || "I attached an image. Help me reason through it.").slice(0, 5000),
         createdAt: session.startedAt,
-        attachments: displayOnlyAttachments(attachments),
+        attachments: displayOnlyAttachments(parsed.attachments),
       },
       ...session.messages,
     ];
 
-    if (detected.telemetry) {
-      console.info("SocraticMap session start", {
-        provider: detected.telemetry.provider,
-        model: detected.telemetry.model,
-        totalMs: detected.telemetry.totalMs,
-        retries: detected.telemetry.retries,
-        degraded: detected.telemetry.degraded ?? false,
-        calls: detected.telemetry.calls?.length ?? 0,
-        inputTokens: detected.telemetry.calls?.reduce((sum: number, call: any) => sum + (call.inputTokens ?? call.promptTokenEstimate), 0),
-        cachedTokens: detected.telemetry.calls?.reduce((sum: number, call: any) => sum + (call.cachedTokens ?? 0), 0),
-        outputTokens: detected.telemetry.calls?.reduce((sum: number, call: any) => sum + (call.completionTokens ?? 0), 0),
-        attachments: attachments.length,
-      });
-    }
-
     return NextResponse.json({ session, signature: signSession(session), telemetry: detected.telemetry });
   } catch (error) {
     console.error("Session start failed", error);
-    return publicError("Could not start the learning session.", error instanceof Error ? error.message : "Unknown error", 500);
+    const status = Number((error as any)?.status) || 503;
+    return publicError(
+      "Gemini could not start the session. Please check the API key/quota and try again.",
+      error instanceof Error ? error.message : "Unknown Gemini error",
+      status,
+    );
   }
 }

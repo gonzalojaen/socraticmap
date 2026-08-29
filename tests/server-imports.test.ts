@@ -11,6 +11,15 @@ describe("server import boundaries", () => {
     expect(source).not.toContain("pdf-parse");
   });
 
+  it("keeps image upload validation out of AI and document import graphs", () => {
+    const source = fs.readFileSync(path.resolve("app/api/files/upload/route.ts"), "utf8");
+
+    expect(source).not.toContain("@/lib/ai-provider");
+    expect(source).not.toContain("inspectStudyImage");
+    expect(source).not.toContain("document-extract");
+    expect(source).not.toContain("pdf-parse");
+  });
+
   it("executes the health route without browser PDF globals", async () => {
     const previousDomMatrix = (globalThis as any).DOMMatrix;
     const previousImageData = (globalThis as any).ImageData;

@@ -118,6 +118,7 @@ export interface LearnerProfile {
   displayName: string;
   language: Language;
   academicStage: string;
+  courseProgramme: string;
   curriculum: string;
   goals: string;
   detailPreference: "concise" | "balanced" | "detailed";
@@ -211,7 +212,7 @@ export interface PedagogicalDecision {
 }
 
 export interface ProviderCallTelemetry {
-  provider?: "Gemini" | "GroqCloud";
+  provider?: "Gemini";
   operation: string;
   model: string;
   thinkingLevel?: "low" | "medium" | "high";
@@ -226,12 +227,11 @@ export interface ProviderCallTelemetry {
   retryAfterMs?: number;
   rateLimitRemainingTokens?: number;
   retryNumber: number;
-  fallbackReason?: string;
   errorCategory?: string;
 }
 
 export interface TutorTelemetry {
-  provider: "Gemini" | "GroqCloud" | "provider-unavailable" | "local-fallback";
+  provider: "Gemini";
   model?: string;
   analysisMs?: number;
   tutorMs?: number;

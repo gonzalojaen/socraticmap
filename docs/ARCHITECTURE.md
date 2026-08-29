@@ -1,109 +1,58 @@
-# SocraticMap Architecture
+# SocraticMap architecture — Gemini-only streaming version
 
-## Principle
+## Goal
 
-SocraticMap separates three things ordinary AI tutors often collapse into one prompt:
+Keep the original SocraticMap product and visual design while making the AI infrastructure fast, small, and understandable.
 
-1. **Canonical task state** - what the original problem/material actually says.
-2. **Reasoning route** - which valid strategy is being followed and which ordered step is active.
-3. **Knowledge evidence** - what the learner has actually demonstrated about each concept.
-
-The provider proposes structured judgments. Deterministic application logic advances the route and changes the Knowledge Map only from accepted evidence.
-
-## Provider Layer
-
-`lib/ai-provider.ts` selects the runtime provider:
+## Live turn
 
 ```text
-Gemini primary
-  -> GroqCloud optional fallback
-  -> provider-unavailable state preservation
+React UI
+  -> POST /api/tutor/turn
+      -> Gemini 3.1 Flash-Lite generateContentStream
+          -> chunks forwarded immediately to React
+      -> Gemini 3.1 Flash-Lite structured map update
+          -> a few concept updates only
+      -> signed updated session
+  -> UI finalizes chat + Knowledge Map
 ```
 
-Gemini uses the official `@google/genai` SDK. GroqCloud remains in the codebase for resilience and A/B benchmarking.
+The first call is optimized for perceived latency. The browser receives actual Gemini chunks; the server does not wait for the full answer and then fake a stream.
 
-Normal turns are one structured provider call. Additional calls happen only for:
+The second call is optimized for small structured state. It receives the current compact map, the learner's latest response, and the newly generated tutor question, then returns only the concept changes justified by that turn.
 
-- high-confidence repair/escalation when the first judgment is low confidence and budget remains;
-- a leakage guard after local heuristics flag risk;
-- fallback to the optional provider when the primary provider fails.
+## Session start
 
-## Session Start
+`POST /api/session/start` sends the user's initial text and optional images to Gemini Flash-Lite. Gemini returns:
 
-`POST /api/session/start`
+- subject;
+- topic;
+- level;
+- objective;
+- normalized problem;
+- one opening Socratic question;
+- 3–5 initial concept nodes.
 
-The learner supplies free-form text and optional attached material. Documents are parsed locally where practical. Images, screenshots, photos, diagrams, handwriting, and scanned PDF pages are interpreted with the configured AI vision provider.
+No learning/mastery is inferred at start.
 
-Gemini then creates a hidden reference model:
+## Context strategy
 
-- subject, topic, likely level, and objective;
-- normalized canonical task;
-- stable source facts and uncertainties;
-- private reference solution or evaluation rubric;
-- 4-8 traceable concepts;
-- 1-3 valid reasoning strategies;
-- 2-7 ordered steps per strategy;
-- step-level success criteria;
-- common misconceptions;
-- completion criteria;
-- contextual opening question.
+The live tutor does not resend the entire session on every call. It receives:
 
-No initial mastery is inferred from the source.
+- the original problem;
+- current objective;
+- a compact summary of up to 10 concept nodes;
+- only the last 10 conversation messages;
+- current-message images when present.
 
-## Turn Path
+This keeps latency and token usage predictable.
 
-`POST /api/tutor/turn`
+## No fallback
 
-1. Validate payload and verify HMAC signature.
-2. Append the learner message server-side.
-3. Retrieve relevant source excerpts.
-4. Send a compact prompt: canonical task, active route, success criteria, verified facts, recent conversation, source excerpt, and latest learner response.
-5. Gemini returns one structured judgment: correctness, evidence, misconception, verified facts, source conflict, route recommendation, completion status, tutor message, and confidence.
-6. The server rejects source conflicts for route/mastery progress.
-7. The server advances the route only after accepted step evidence.
-8. The evidence engine updates concepts.
-9. Repetition and answer-leakage checks run.
-10. The updated route, Knowledge Map, messages, and session are signed and returned atomically.
+There is no provider abstraction and no OpenAI/Groq fallback. Transient 503 responses can be retried against the same Gemini model before streaming begins.
 
-## Why The Route Matters
+If the streamed chat succeeds but map analysis fails, the chat is preserved and the existing map remains unchanged for that turn. That is error recovery, not a model fallback.
 
-Conversation history alone is not reliable pedagogical memory. A model can read that the learner previously found `x = 2` and still accidentally ask them to choose a method again. The explicit route prevents that:
+## Security
 
-```text
-Choose elimination           ✓
-Recognize cancellation       ✓
-Derive x = 2                 ✓
-Substitute into original     -> active
-Solve y and verify           ○
-```
-
-Verified learner facts are stored separately and reused in later turns.
-
-## Source Authority
-
-Original uploaded material is authoritative. If a learner typo conflicts with the source, the provider marks `sourceConflict=true`; deterministic code then blocks route progress and avoids mastery updates.
-
-## Knowledge Map Synchronization
-
-Each route step declares which concepts it can provide evidence for. A concept moves only when the learner provides evidence. If a provider verifies a route step but omits concept assessments, the server conservatively maps evidence only to concepts linked to that step.
-
-The UI shows qualitative labels prominently:
-
-- No evidence
-- Emerging
-- Developing
-- Solid
-- Strong
-
-Percentages are secondary session-based estimates.
-
-## Reliability Policy
-
-Normal turn target: one Gemini call.
-
-- Schema/400 errors: no same-request retry.
-- 429 with retry-after over 2 seconds: fail fast or fallback provider.
-- Network/5xx/timeout: one short retry maximum.
-- If all capable providers fail: preserve state and show a provider-capacity message.
-
-SocraticMap does not use a fake scripted tutor as a production fallback.
+`GEMINI_API_KEY` stays server-side. Browser session state is HMAC-signed before being returned and is validated on the next request.

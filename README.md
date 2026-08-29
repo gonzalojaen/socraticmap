@@ -1,202 +1,104 @@
-# SocraticMap v6.3 - Hackathon Build
+# SocraticMap — global Knowledge Map
 
-**An adaptive AI tutor that understands text, documents, screenshots, photos, and diagrams, then builds a live evidence-based Knowledge Map while the learner reasons.**
+This build keeps the fast Gemini tutor, Google/Firebase accounts, voice transcription, LaTeX and the calendar-first Study Plan, while turning **Knowledge map** into a real cross-session learner model. **Quizzes remains a reserved feature space.**
 
-This build is tuned for the Prometheus August AI Challenge. The product UI is English-only and has one experience: real AI tutoring. There is no user-facing guided demo mode.
+## Global Knowledge Map
 
-## Core Idea
+The small map in the chat sidebar still represents the **current session**. The main `Knowledge map` navigation item is now the learner's **global map across sessions**.
 
-Most AI tutoring demos give the student an answer. SocraticMap instead builds a hidden reference model of the task, observes what the learner actually demonstrates, and uses that evidence to decide whether to ask, hint, scaffold, or briefly teach.
+It is a radial mind map with:
 
-The right panel is not decoration. It shows:
+- a brain hub in the centre;
+- subjects as first-level branches;
+- important concepts as graph nodes;
+- syllabus chapters from Study Plan, including chapters not studied yet;
+- ordinal chapter numbers when a Study Plan syllabus exists;
+- concept relationships captured from Socratic sessions;
+- filters for Strong / In progress / To study;
+- subject focus and concept search;
+- a concept detail panel with accumulated mastery, confidence, evidence count, session count and latest meaningful evidence.
 
-- session stage;
-- active reasoning route;
-- verified discoveries;
-- concept-level Knowledge Map evidence;
-- latest misconception and intervention trace.
+The map stores concept-level signals, not every question or answer.
 
-## Provider Architecture
+### Knowledge states
 
-Gemini is the primary provider.
+- **To study** — the concept exists in Study Plan but has not yet received learner evidence.
+- **Seen** — the concept appeared in a learning session but direct evidence is still limited.
+- **Emerging / Developing** — evidence exists but understanding is still being built.
+- **Strong / Mastered** — repeated evidence supports a stronger estimate.
 
-```text
-SocraticMap
-  -> AI provider selector
-      -> GeminiProvider (primary)
-      -> GroqProvider (optional fallback / benchmark)
-      -> provider-unavailable state preservation
-```
+If a subject exists in Study Plan but has no syllabus yet, the subject branch is still shown as `Syllabus not mapped yet`. No fake topics are invented.
 
-Default production provider:
+## Persistence architecture
 
-```env
-AI_PROVIDER=gemini
-GEMINI_API_KEY=...
-GEMINI_MODEL=gemini-3.7-flash
-```
+Guest learners use:
 
-Optional fallback / benchmark provider:
+`localStorage -> socraticmap-guest-knowledge-map-v1`
 
-```env
-GROQ_API_KEY=...
-GROQ_MODEL=openai/gpt-oss-120b
-GROQ_TUTOR_MODEL=openai/gpt-oss-20b
-```
+Signed-in learners use:
 
-API keys are server-only. Never put provider keys in `NEXT_PUBLIC_*`, never log them, and never commit `.env.local`.
+`users/{uid}/knowledgeMap/main`
 
-## Learning Lifecycle
+Each session updates the same global concept nodes instead of storing a second transcript. A concept keeps compact per-session observations so repeated sessions can improve the accumulated estimate without duplicating the concept.
 
-1. **Orientation** - Gemini privately analyzes the task and opens contextually.
-2. **Working route** - the learner's reasoning selects/adapts a strategy.
-3. **Evidence updates** - the map changes only from observed learner reasoning.
-4. **Original task complete** - the solving flow stops once completion criteria are met.
-5. **Optional deeper review** - clearly separated from the original task.
+Study Plan also updates the global map whenever subjects/topics change. This means a syllabus topic can exist in the map before it is studied and later receive evidence from chat sessions.
 
-The learner never has to rediscover a verified result unless later evidence invalidates it.
+The Gemini API key remains server-side. Knowledge Map persistence does not require a new secret or service account.
 
-## Multimodal Pipeline
+### Important Firestore update
 
-Documents are parsed locally when practical:
+Publish the included `firestore.rules` again. This build adds the private per-user path:
 
-- PDF -> `pdf-parse`
-- DOCX -> Office XML via JSZip
-- PPTX -> slide XML via JSZip
-- XLSX -> worksheet/shared-string XML via JSZip
-- text/code/CSV/Markdown/HTML/XML/YAML/notebooks -> UTF-8 extraction
+`users/{uid}/knowledgeMap/{mapId}`
 
-Images, screenshots, photos, diagrams, handwriting, and scanned PDF pages use the configured AI vision provider. Gemini is used first when available; Groq vision remains optional fallback.
+The rule uses the same owner-only UID check as chats, profile and Study Plan.
 
-Only extracted study context is stored in signed session state. Large source text is capped and retrieved as relevant chunks so normal turns stay compact.
+## Study Plan
 
-## Intelligence Architecture
+The priority/high-stakes controls have been removed. Planning reacts to syllabus size, topic complexity, exams, assignments, deadlines, weekly availability, blocked dates and missed work.
 
-At session start, the provider creates a hidden reference model:
+Study Plan still includes:
 
-- canonical task;
-- subject/topic/task type;
-- learner goal;
-- authoritative source facts;
-- uncertainties;
-- private reference solution or rubric;
-- valid strategies and ordered route steps;
-- step-level success criteria;
-- key intermediate facts;
-- concept graph;
-- common misconceptions;
-- completion criteria.
+- Month / Week calendar views;
+- ordinal syllabus chapters (`Chapter 1`, `Chapter 2`, ...);
+- independent exam scope selection (for example chapters 1, 2, 5 and 6);
+- Light / Standard / Demanding chapter complexity;
+- adaptive Weekly pattern;
+- AI PDF import;
+- assignment effort estimation;
+- Done / Missed tracking and catch-up blocks.
 
-Normal tutor turns use one structured model call. The model returns evaluation, evidence, misconception, verified facts, route recommendation, tutor feedback/question, completion status, and confidence. Deterministic code then updates the signed session, route, evidence ledger, and Knowledge Map.
+## Run locally
 
-## Adaptive Assistance
-
-SocraticMap primarily guides through questions, but it is allowed to teach when that is better pedagogy:
-
-- Level 0: explore
-- Level 1: probe
-- Level 2: hint
-- Level 3: scaffold
-- Level 4: micro-explanation
-- Level 5: concept explanation
-
-The tutor should not dump the full solution or force endless questioning when a concise explanation would help.
-
-## Resource Policy
-
-- Normal turn target: one Gemini call.
-- Medium Gemini thinking by default.
-- Low thinking for trivial, unambiguous selections.
-- High thinking for initial context, visual interpretation, ambiguity, source conflict, complex misconception, or low-confidence escalation.
-- The Gemini Developer API receives these as `thinkingBudget` values; the low/medium/high labels stay in app telemetry for readability.
-- Remote leakage guard runs only after local risk detection.
-- Provider retry storms are disabled.
-- If Gemini and Groq are unavailable, SocraticMap preserves state and shows a provider-capacity message instead of pretending to tutor.
-
-The app also includes hackathon-safe limits:
-
-- 10 MB images;
-- 25 MB documents;
-- up to 8 attachments per message/session payload;
-- 60 turns per session;
-- bounded prompt and extracted-text sizes;
-- gentle in-memory per-IP rate limits for starts, turns, and uploads.
-
-## Run Locally
-
-Requirements: Node.js 22+ and npm.
-
-```bat
-copy .env.example .env.local
-notepad .env.local
+```powershell
+Copy-Item .env.example .env.local
 npm install
-npm test
-npm run build
 npm run dev
 ```
 
 Open `http://localhost:3000`.
 
-## Deployment
-
-This repo is prepared for a public-but-unlisted Vercel deployment. It includes:
-
-- `robots.txt` disallowing crawlers;
-- `noindex,nofollow` metadata;
-- `X-Robots-Tag: noindex, nofollow` headers.
-
-This is not authentication. Anyone with the URL can use the app.
-
-Required Vercel environment variables:
+## Environment variables
 
 ```env
-AI_PROVIDER=gemini
 GEMINI_API_KEY=...
-GEMINI_MODEL=gemini-3.7-flash
+GEMINI_MODEL=gemini-3.1-flash-lite
 SOCRATICMAP_SESSION_SECRET=...
+
+NEXT_PUBLIC_FIREBASE_API_KEY=...
+NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=...
+NEXT_PUBLIC_FIREBASE_PROJECT_ID=...
+NEXT_PUBLIC_FIREBASE_APP_ID=...
 ```
 
-Optional:
+No new environment variables are required for Knowledge Map.
 
-```env
-GROQ_API_KEY=...
-GROQ_MODEL=openai/gpt-oss-120b
-GROQ_TUTOR_MODEL=openai/gpt-oss-20b
-```
+## Validation
 
-## Main Files
+The TypeScript project was checked with `tsc --noEmit`. The validation environment did not contain the Firebase package used by the delivered project, so temporary Firebase type declarations were used only during validation and removed before packaging. Run `npm install` locally to install the real Firebase SDK and runtime dependencies.
 
-- `lib/ai-provider.ts` - provider selector and Gemini/Groq fallback policy.
-- `lib/gemini.ts` - official `@google/genai` integration, structured JSON, vision, thinking policy, telemetry.
-- `lib/groq.ts` - optional GroqCloud provider and shared deterministic route/evidence helpers.
-- `lib/prompts.ts` - compact tutoring prompt and source-authority rules.
-- `lib/mastery-engine.ts` - deterministic evidence and mastery updates.
-- `components/SocraticMapApp.tsx` - one real AI tutoring workspace.
-- `components/KnowledgeMap.tsx` - live evidence-based map.
-- `app/api/files/upload/route.ts` - local extraction and AI vision.
-- `app/api/session/start/route.ts` - hidden reference model construction.
-- `app/api/tutor/turn/route.ts` - signed one-call tutoring turns.
+## Knowledge Map refinement
 
-## Checks
+The global Knowledge Map is always shown as one complete graph. Search is a locator (it highlights and centres matches without filtering), concept states use high-contrast visual categories, and subject aliases such as `Math`, `Maths`, and `Mathematics` are consolidated into the same branch. Parent/child concept relationships are laid out by depth so sibling concepts stay on the same level.
 
-```bat
-npm install
-npm run typecheck
-npm test
-npm run build
-npm run test:e2e
-npm run bench:latency
-npm run eval:live
-```
-
-Provider A/B comparison:
-
-```bat
-set SOCRATICMAP_GEMINI_URL=https://your-gemini-deployment
-set SOCRATICMAP_GROQ_URL=https://your-groq-deployment
-npm run eval:providers
-```
-
-## Video
-
-The final two-minute judge video script is in `docs/HACKATHON_VIDEO_SCRIPT.md`.
+Knowledge Map memory is intentionally durable: deleting a chat transcript no longer deletes the distilled concept-level knowledge already accumulated from that session.

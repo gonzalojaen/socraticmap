@@ -14,6 +14,7 @@ export const defaultProfile: LearnerProfile = {
   displayName: "",
   language: "en",
   academicStage: "High school",
+  courseProgramme: "",
   curriculum: "",
   goals: "",
   detailPreference: "balanced",
